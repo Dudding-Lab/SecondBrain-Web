@@ -2,16 +2,23 @@
 <html lang="de"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">
-<title>SecondBrain – Google Drive verbinden</title>
+<title>SecondBrain – Privater Wissensraum</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f2f5fa;color:#18283b;font:16px system-ui,-apple-system,sans-serif;line-height:1.5}main{max-width:650px;margin:34px auto;padding:0 16px}h1{font-size:28px;margin-bottom:6px}h2{font-size:19px}section{padding:22px;margin:18px 0;border:1px solid #dce4ee;border-radius:14px;background:#fff}label{display:block;font-weight:600;margin:12px 0 5px}input{display:block;width:100%;padding:12px;border:1px solid #9eacbd;border-radius:8px;font:inherit}button{margin-top:16px;background:#175c9d;color:#fff;border:0;padding:12px 16px;border-radius:8px;font:inherit;cursor:pointer}button:disabled{opacity:.5;cursor:default}.small{font-size:14px;color:#627185}#status{white-space:pre-wrap;overflow-wrap:anywhere;border-radius:8px;background:#eaf2fb;padding:15px}footer{font-size:13px;color:#637487;margin:22px 0}
 </style>
 </head><body><main>
-<h1>SecondBrain</h1><p>Google Drive mit deinem persönlichen Wissensraum verbinden. Die Anmeldung erfolgt direkt bei Supabase.</p>
+<h1>SecondBrain</h1><p>Bestätigtes Wissen nach Themen finden und Google Drive optional verbinden. Die Anmeldung erfolgt direkt bei Supabase.</p>
 <section><h2>1 · Bei SecondBrain anmelden</h2><form id="loginForm">
 <label for="email">Supabase-E-Mail</label><input id="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required>
 <label for="password">Supabase-Passwort</label><input id="password" type="password" autocomplete="current-password" required>
 <button id="login" type="submit">Anmelden</button></form><p class="small">Passwort und Sitzungstoken werden nicht dauerhaft gespeichert. Die Website benutzt nur den öffentlichen Supabase-Schlüssel.</p></section>
+<section aria-labelledby="knowledgeHeading"><h2 id="knowledgeHeading">Privates Wissen suchen</h2>
+<form id="knowledgeForm">
+<label for="topic">Thema</label><input id="topic" type="text" placeholder="z. B. zusammenarbeit" maxlength="40" pattern="[a-z][a-z0-9_]{0,39}" required autocapitalize="none" spellcheck="false">
+<label for="knowledgeQuery">Suchbegriff (optional)</label><input id="knowledgeQuery" type="search" maxlength="160" autocomplete="off">
+<button id="knowledgeSearch" type="submit" disabled>Suchen</button></form>
+<p class="small" id="knowledgeStatus" role="status">Bitte zuerst anmelden.</p>
+<ul id="knowledgeResults"></ul></section>
 <section><h2>2 · Google Drive autorisieren</h2><button id="connect" type="button" disabled>Mit Google Drive verbinden</button><p class="small">Voraussetzung: GOOGLE_OAUTH_CLIENT_ID und GOOGLE_OAUTH_CLIENT_SECRET sind in Supabase Secrets hinterlegt.</p></section>
 <section><h2>3 · Drive-Metadaten synchronisieren</h2><button id="sync" type="button" disabled>Jetzt 20 Einträge prüfen</button><p class="small">Liest ausschließlich Dateinamen, Dateitypen und Änderungsstände. Deine Originaldateien bleiben unangetastet. Bei mehr als 20 Einträgen kannst du die Prüfung wiederholen.</p></section><section><h2>4 · Automatische Synchronisierung überwachen</h2><button type="button" id="healthRefresh" disabled>Status aktualisieren</button><p id="health" class="small" role="status" aria-live="polite">Melde dich an, um den Status des automatischen Hintergrunddienstes zu sehen.</p><p class="small">Der Abgleich läuft alle fünf Minuten. Solange noch weitere Seiten vorliegen, zeigt die Übersicht „Aufholen“ an.</p></section><section><h2>Status</h2><div id="status" role="status" aria-live="polite">Seite geladen. JavaScript wird geprüft …</div></section>
 <footer>SecondBrain Web · Vertrauliche Daten werden über Supabase-Zugriffsregeln geschützt. Der Quellcode dieser Webseite ist öffentlich. <a href="./privacy.html">Datenschutzinformationen</a>.</footer>
@@ -39,7 +46,12 @@ const refreshHealth=async()=>{
    (v.sync_error?"\nFehler: "+v.sync_error:"");
  }catch(e){el("health").textContent="Status nicht abrufbar: "+String(e.message||e)}
 };
-let token=null,workspace=null;
+let token=null,workspace=null,knowledgeRequest=0;
+const clearKnowledge=()=>{
+ ++knowledgeRequest;el("knowledgeSearch").disabled=true;
+ el("knowledgeForm").reset();el("knowledgeResults").replaceChildren();
+ el("knowledgeStatus").textContent="Bitte zuerst anmelden.";
+};
 const parse=async response=>{
  const data=await response.json().catch(()=>({}));
  if(!response.ok)throw Error(String(data.error_description||data.message||data.msg||data.error||"HTTP "+response.status).slice(0,240));
@@ -47,7 +59,7 @@ const parse=async response=>{
 };
 status("Bereit. Bitte mit deinem Supabase-Passwort anmelden.");
 el("loginForm").addEventListener("submit",async event=>{
- event.preventDefault();status("Anmeldeversuch gestartet …");
+ event.preventDefault();clearKnowledge();status("Anmeldeversuch gestartet …");
  el("login").disabled=true;el("connect").disabled=true;el("sync").disabled=true;el("healthRefresh").disabled=true;token=null;workspace=null;
  try{
   const email=el("email").value.trim(),password=el("password").value;
@@ -65,7 +77,8 @@ el("loginForm").addEventListener("submit",async event=>{
   }));
   if(!Array.isArray(spaces)||spaces.length!==1)throw Error("Es wurde nicht genau ein Wissensraum gefunden.");
   workspace=spaces[0].id;
-  status("Anmeldung erfolgreich: "+spaces[0].name+"\nDu kannst jetzt Google Drive verbinden.");
+  status("Anmeldung erfolgreich: "+spaces[0].name);
+  el("knowledgeSearch").disabled=false;el("knowledgeStatus").textContent="Wähle ein Thema.";
   el("connect").disabled=false;el("sync").disabled=false;el("healthRefresh").disabled=false;
   await refreshHealth();
  }catch(error){el("password").value="";token=null;workspace=null;status("Anmeldung fehlgeschlagen: "+String(error?.message||error))}
@@ -81,7 +94,7 @@ el("connect").addEventListener("click",async()=>{
   }));
   if(typeof result.authorization_url!=="string"||!result.authorization_url.startsWith("https://accounts.google.com/"))
    throw Error("Google-Autorisierungsadresse fehlt.");
-  token=null;workspace=null;
+  token=null;workspace=null;clearKnowledge();
   window.location.assign(result.authorization_url);
  }catch(error){
   status("Google-Autorisierung konnte nicht gestartet werden: "+String(error?.message||error)+"\nBitte OAuth-Secrets in Supabase prüfen.");
@@ -107,6 +120,32 @@ el("sync").addEventListener("click",async()=>{
  finally{el("sync").disabled=false;el("connect").disabled=false;await refreshHealth()}
 });
 el("healthRefresh").addEventListener("click",refreshHealth);
-window.addEventListener("pagehide",()=>{token=null;workspace=null});
+el("knowledgeForm").addEventListener("submit",async event=>{
+ event.preventDefault();
+ if(!token||!workspace)return;
+ const request=++knowledgeRequest;
+ const topic=el("topic").value.trim(), query=el("knowledgeQuery").value.trim();
+ el("knowledgeResults").replaceChildren();
+ el("knowledgeStatus").textContent="Suche läuft …";
+ try{
+  const rows=await parse(await fetch(BASE+"/rest/v1/rpc/search_knowledge",{
+   method:"POST",headers:{"apikey":KEY,"authorization":"Bearer "+token,
+   "Content-Profile":"second_brain_api","Content-Type":"application/json"},
+   body:JSON.stringify({p_topic:topic,p_query:query||null,p_limit:10}),cache:"no-store"
+  }));
+  if(request!==knowledgeRequest)return;
+  if(!Array.isArray(rows))throw Error("Ungültige Suchantwort.");
+  for(const row of rows){
+   const item=document.createElement("li"),value=document.createElement("p"),source=document.createElement("p");
+   value.textContent=typeof row.value_json?.text==="string"?row.value_json.text:JSON.stringify(row.value_json);
+   source.className="small";source.textContent="Quelle: "+(row.source_title||"Quelle vorhanden");
+   item.append(value,source);el("knowledgeResults").append(item);
+  }
+  el("knowledgeStatus").textContent=rows.length?rows.length+" Treffer (höchstens 10).":"Keine bestätigten, aktuellen Einträge gefunden.";
+ }catch{
+  if(request===knowledgeRequest)el("knowledgeStatus").textContent="Suche fehlgeschlagen. Melde dich gegebenenfalls erneut an.";
+ }
+});
+window.addEventListener("pagehide",()=>{token=null;workspace=null;clearKnowledge()});
 })();
 </script></body></html>
